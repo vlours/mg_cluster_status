@@ -2,7 +2,7 @@
 ##################################################################
 # Script       # mg_cluster_status.sh
 # Description  # Display basic health check on a Must-gather
-# @VERSION     # 1.2.50
+# @VERSION     # 1.2.51
 ##################################################################
 # Changelog.md # List the modifications in the script.
 # README.md    # Describes the repository usage
@@ -1078,6 +1078,56 @@ then
     ALL_PODS_JSON=$(${OC} get pods -n ${NAMESPACE} -o json 2>${STD_ERR} | grep -Ev "${MESSAGE_EXCLUSION}")
   fi
   ALL_POD_HEADER=${ALL_POD_HEADER:-$(echo "${ALL_PODS}" | grep -E "^NAME")}
+    ### ClusterResourceQuota
+  CRG_JSON=$(${OC} get clusterresourcequota.quota.openshift.io -o json 2>${STD_ERR} | grep -Ev "${MESSAGE_EXCLUSION}" | jq -r '[.items[]]')
+  if [[ ${CRG_JSON} != "[]" ]] && [[ ! -z ${CRG_JSON} ]]
+  then
+    fct_title "ClusterResourceQuota"
+    for CRG in $(echo ${CRG_JSON} | jq -r '.[].metadata.name')
+    do
+      fct_title_details "${CRG}"
+      echo ${CRG_JSON} | jq -r --arg name ${CRG} '.[] | select(.metadata.name == $name) | (.spec.quota // {}) as $specquota | (.status.total.used // {}) as $totalused | "Config|Quota|Used", (($specquota.hard | to_entries[] | "\(.key)|\(.value)|\(if ((.value == $totalused[.key]) and (.value != "0")) then "R_\($totalused[.key])" else "G_\($totalused[.key] // 0)" end | tostring)"))' | column -ts'|' | sed -e 's/[ ]*$//' -e "s/R_\([a-zA-Z0-9]*\)/${redtext}\1${resetcolor}/g" -e "s/G_\([a-zA-Z0-9]*\)/${greentext}\1${resetcolor}/g"
+      echo ${CRG_JSON} |jq -r --arg name ${CRG} '.[] | select(.metadata.name == $name) | (.spec.quota // {}) as $specquota | " ","scopeSelector: \($specquota.scopeSelector // {})","scopes: \($specquota.scopes // [])"," ","selector: \(.spec.selector // {})"' | sed -e 's/[ ]*$//' -e "s/\[\(.*\)\]$/[${yellowtext}\1${resetcolor}]/g" -e "s/{\(.*\)}$/{${yellowtext}\1${resetcolor}}/g"
+      if [[ ! -z ${DETAILS} ]]
+      then
+        if [[ -z ${NAMESPACE} ]]
+        then
+          fct_title_details "Namespaces matching the selector (ALL namespaces)"
+        else
+          fct_title_details "Namespaces matching the selector (for namespace ${NAMESPACE})"
+        fi
+        echo ${CRG_JSON} |jq -r --arg name ${CRG} --arg namespace "${NAMESPACE:-null}" '.[] | select(.metadata.name == $name) | (.status.namespaces // []) as $namespaces | "Namespace|Config|Quota|Used",($namespaces[] | if ($namespace == "null") then .namespace as $NS | .status.hard as $hard | .status.used as $used | "\($NS)|\($hard | to_entries[] | "\(.key)|\(.value)|\(if ((.value == $used[.key]) and (.value != "0")) then "R_\($used[.key])" else "G_\($used[.key])" end | tostring)")" else select(.namespace == $namespace) .namespace as $NS | .status.hard as $hard | .status.used as $used | "\($NS)|\($hard | to_entries[] | "\(.key)|\(.value)|\(if ((.value == $used[.key]) and (.value != "0")) then "R_\($used[.key])" else "G_\($used[.key])" end | tostring)")"  end)' | column -ts'|' | sed -e 's/[ ]*$//' -e "s/R_\([a-zA-Z0-9]*\)/${redtext}\1${resetcolor}/g" -e "s/G_\([a-zA-Z0-9]*\)/${greentext}\1${resetcolor}/g"
+      fi
+    done
+  fi
+  if [[ -z ${NAMESPACE} ]]
+  then
+    RG_JSON=$(${OC} get resourcequota -A -o json 2>${STD_ERR} | grep -Ev "${MESSAGE_EXCLUSION}" | jq -r '[ .items[] | del(.metadata.annotations."kubectl.kubernetes.io/last-applied-configuration") ]')
+  else
+    RG_JSON=$(${OC} get resourcequota -n ${NAMESPACE} -o json 2>${STD_ERR} | grep -Ev "${MESSAGE_EXCLUSION}" | jq -r '[ .items[] | del(.metadata.annotations."kubectl.kubernetes.io/last-applied-configuration") ]')
+  fi
+  if [[ ${RG_JSON} != "[]" ]] && [[ ! -z ${RG_JSON} ]]
+  then
+    fct_title "Namespaced ResourceQuota"
+    if [[ -z ${DETAILS} ]]
+    then
+      for RG in $(echo ${RG_JSON} | jq -r '. | sort_by(.metadata.namespace,.metadata.name) | .[] | "\(.metadata.namespace)/\(.metadata.name)"')
+      do
+        RG_NAMESPACE=$(echo ${RG} | cut -d'/' -f1)
+        RG_NAME=$(echo ${RG} | cut -d'/' -f2)
+        echo ${RG_JSON} | jq -r --arg name ${RG_NAME} --arg namespace "${RG_NAMESPACE}" '.[] | select((.metadata.namespace == $namespace) and (.metadata.name == $name)) | "\($namespace)/\($name)|\([ ((.spec.hard | to_entries[] | .key) as $key | if ((.status.hard[$key] == .status.used[$key]) and (.status.hard[$key] != "0")) then "R_\($key)" else "G_\($key // 0)" end) ])"' | sed -e 's/[ ]*$//' -e "s/R_\([-a-zA-Z0-9./]*\)/${redtext}\1${resetcolor}/g" -e "s/G_\([-a-zA-Z0-9./]*\)/${greentext}\1${resetcolor}/g"
+      done | column -ts'|' | sed -e 's/[ ]*$//'
+    else
+      for RG in $(echo ${RG_JSON} | jq -r '. | sort_by(.metadata.namespace,.metadata.name) | .[] | "\(.metadata.namespace)/\(.metadata.name)"')
+      do
+        RG_NAMESPACE=$(echo ${RG} | cut -d'/' -f1)
+        RG_NAME=$(echo ${RG} | cut -d'/' -f2)
+        fct_title_details "${RG}"
+        echo ${RG_JSON} | jq -r --arg name ${RG_NAME} --arg namespace "${RG_NAMESPACE}" '.[] | select((.metadata.namespace == $namespace) and (.metadata.name == $name)) | (.spec.hard // {}) as $specquota | (.status.used // {}) as $totalused | "Config|Quota|Used", (($specquota | to_entries[] | "\(.key)|\(.value)|\(if (($totalused[.key] == .value) and (.value != "0")) then "R_\($totalused[.key])" else "G_\($totalused[.key] // 0)" end)"))' | column -ts'|' | sed -e 's/[ ]*$//' -e "s/R_\([a-zA-Z0-9]*\)/${redtext}\1${resetcolor}/g" -e "s/G_\([a-zA-Z0-9]*\)/${greentext}\1${resetcolor}/g"
+        echo ${RG_JSON} |jq -r --arg name ${RG_NAME} --arg namespace "${RG_NAMESPACE}" '.[] | select((.metadata.namespace == $namespace) and (.metadata.name == $name)) | " ","scopeSelector: \(.spec.scopeSelector // {})","scopes: \(.spec.scopes // [])"' | sed -e 's/[ ]*$//' -e "s/\[\(.*\)\]/[${yellowtext}\1${resetcolor}]/g" -e "s/{\(.*\)}/{${yellowtext}\1${resetcolor}}/g"
+      done
+    fi
+  fi
   fct_title "PodDisruptionBudget"
   if [[ -z ${NAMESPACE} ]]
   then

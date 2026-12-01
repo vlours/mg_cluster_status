@@ -12,6 +12,19 @@
 
 --------
 
+## Version 1.2.51
+
+### Minor updates - 1.2.51
+
+- None
+
+### Release updates - 1.2.51
+
+- (POD) Adding the ClusterResourceQuota display (hard/used limits per resource), the detailled view will list the namespaces resources allocation.
+- (POD) Adding the ResourceQuota display (resouces), the detailled view will list the hard/used limits per resource.
+
+--------
+
 ## Version 1.2.50
 
 ### Minor updates - 1.2.50
